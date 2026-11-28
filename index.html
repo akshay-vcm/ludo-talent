@@ -338,7 +338,9 @@ const ITEM_TYPES=['dice','fence','plus'];
 // after any pickup, that item type is re-scattered: 3 (40%), 4 (40%) or 5 (20%) of them at fresh random squares
 // Items: there are ALWAYS exactly 2 dice, 2 fences and 2 +1 on the board. Items that are not collected never move.
 // When one is collected, exactly one new one of the same type appears on a random EMPTY square.
-const ITEMS_PER_TYPE=2,STEP=170;   // ms per square a token moves
+const ITEMS_PER_TYPE=2,STEP=170;
+// 2 players: 2 dice, 2 fences, 2 +1. 3 or 4 players: 3 dice and 3 fences (+1 stays at 2).
+const itemTarget=type=>S.players.length>2&&type!=='plus'?3:ITEMS_PER_TYPE;   // ms per square a token moves
 // Six weighting: base weights 1,1,1,1,1,1.2 -> P(6) = 1.2/6.2 = 19.4% (a fair die is 16.7%).
 // The bonus roll right after a 6 uses a plain fair die, so double sixes stay rare (about 3.7% of rolls).
 // Drought protection: after 5 rolls in a row without a 6, each further dry roll adds +1.5 to the six's weight
@@ -367,7 +369,7 @@ function newGame(){
      gameId:Math.random().toString(36).slice(2),
      turn:0,phase:'roll',roll:null,chosen:false,sixes:0,fenceUsed:false,
      items:{},fences:{},fresh:[],hist:[],moves:[],winners:[],msg:'',itemsOn:cfg.items};
-  ITEM_TYPES.forEach(t=>addItems(t,ITEMS_PER_TYPE));buildBoard();turnStart();
+  ITEM_TYPES.forEach(t=>addItems(t,itemTarget(t)));buildBoard();turnStart();
 }
 const cur=()=>S.players[S.turn];
 const cellOf=(p,prog)=>(p.color*13+prog)%52;
@@ -386,7 +388,7 @@ const countOf=type=>Object.values(S.items).filter(t=>t===type).length;
 // a pickup leaves the other items exactly where they are and puts one replacement on an empty square
 function refreshItems(type){
   if(!S.itemsOn)return;
-  addItems(type,ITEMS_PER_TYPE-countOf(type));   // top back up to exactly 2
+  addItems(type,itemTarget(type)-countOf(type));   // top back up to the target count
 }
 function addItems(type,n){
   if(!S.itemsOn||n<=0)return;
