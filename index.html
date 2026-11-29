@@ -237,6 +237,11 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px;border-radius:10p
   25%{transform:translate(-50%,-50%) scale(1)}80%{opacity:1;transform:translate(-50%,-70%)}100%{opacity:0;transform:translate(-50%,-90%)}}
 #watchers{font-size:13px;font-weight:800;color:#fff;background:#ffffff26;border-radius:999px;padding:4px 10px;display:none}
 #watchers.on{display:inline-block}
+/* team badge */
+.tmb{position:absolute;left:-4px;top:-4px;width:19px;height:19px;border-radius:50%;font-size:11px;font-weight:900;color:#fff;
+  display:grid;place-items:center;box-shadow:0 0 0 2px #fff;z-index:2}
+.tmb.t0{background:#e8433a}
+.tmb.t1{background:#1f8f55}
 /* pickup flight */
 .fly{position:fixed;z-index:200;pointer-events:none;will-change:transform}
 .fly svg{width:100%;height:100%;filter:drop-shadow(0 0 8px #fff8a0) drop-shadow(0 3px 2px #0006)}
@@ -371,10 +376,15 @@ function newGame(){
       type:cfg.seats[c].type,uid:cfg.seats[c].uid||null,tokens:[-1,-1,-1,-1],dice:0,fence:0,done:false})),
      gameId:Math.random().toString(36).slice(2),
      turn:0,phase:'roll',roll:null,chosen:false,sixes:0,fenceUsed:false,
-     items:{},fences:{},fresh:[],hist:[],moves:[],winners:[],msg:'',itemsOn:cfg.items};
+     items:{},fences:{},fresh:[],hist:[],moves:[],winners:[],msg:'',itemsOn:cfg.items,teams:cfg.n===4&&!!cfg.teams};
   ITEM_TYPES.forEach(t=>addItems(t,itemTarget(t)));buildBoard();turnStart();
 }
 const cur=()=>S.players[S.turn];
+// Team game (4 players only): diagonal corners are teammates. Red(0)+Yellow(2) = team A, Green(1)+Blue(3) = team B.
+const teamOf=pi=>S.players[pi].color%2;
+const mateOf=pi=>S.teams?S.players.findIndex(q=>q.color===(S.players[pi].color+2)%4):-1;
+const sameTeam=(a,b)=>S.teams&&teamOf(a)===teamOf(b);
+const TEAM_NAME=t=>t===0?'Red & Yellow':'Green & Blue';
 const cellOf=(p,prog)=>(p.color*13+prog)%52;
 
 function tokenXY(p,ti){
@@ -424,9 +434,11 @@ function simulate(pi,ti,v){
 }
 function validMoves(pi,v){
   const out=[];
-  S.players[pi].tokens.forEach((_,ti)=>{const sim=simulate(pi,ti,v);if(sim)out.push({ti,sim});});
+  S.players[pi].tokens.forEach((_,ti)=>{const sim=simulate(pi,ti,v);if(sim)out.push({pi,ti,sim});});
   return out;
 }
+// everything the player whose turn it is may move: their own tokens, plus their teammate's in a team game
+function turnMoves(pi,v){const m=mateOf(pi);return validMoves(pi,v).concat(m>=0?validMoves(m,v):[]);}
 const finalOf=(pi,m)=>m.sim.path[m.sim.path.length-1];
 function capturesAt(pi,idx){
   if(SAFE.has(idx))return 0;let n=0;
@@ -441,16 +453,16 @@ function blockAt(pi,idx){
 function removeFencesOf(pi){for(const k in S.fences)if(S.fences[k]===pi)delete S.fences[k];}
 
 function turnStart(){
-  S.phase='roll';S.roll=null;S.chosen=false;S.fenceUsed=false;S.moves=[];
+  S.phase='roll';S.roll=null;S.chosen=false;S.fenceUsed=false;S.moves=[];S.itemFrom=S.turn;
   render();
   if(cur().type==='cpu')botTurn();
 }
 function nextTurn(bonus){
   if(S.phase==='over')return;
-  if(!bonus||cur().done){
+  if(!bonus||(cur().done&&!S.teams)){
     if(S.hist&&S.hist.length)S.lastHist={pi:S.turn,h:S.hist};   // keep it on screen until the next player rolls
     S.sixes=0;S.hist=[];
-    do{S.turn=(S.turn+1)%S.players.length;}while(cur().done);
+    do{S.turn=(S.turn+1)%S.players.length;}while(cur().done&&!S.teams);
     removeFencesOf(S.turn);           // your fences expire when your turn comes round again
   }
   turnStart();
@@ -470,23 +482,25 @@ async function doRoll(){
 }
 function chooseValue(v){
   if(S.phase!=='choose')return;
+  const src=S.players[S.itemFrom??S.turn];if(!src||src.dice<1)return;
   if(v===6&&S.sixes>=2)return;              // a 3rd six in a row can't be picked either
   S.sixes=v===6?S.sixes+1:0;
   (S.hist=S.hist||[]).push({v,c:1});
-  cur().dice--;S.roll=v;S.chosen=true;cur().last=v;S.phase='anim';afterValue();
+  src.dice--;S.roll=v;S.chosen=true;cur().last=v;S.phase='anim';afterValue();
 }
 async function afterValue(){
-  const pi=S.turn,moves=validMoves(pi,S.roll);
+  const pi=S.turn,moves=turnMoves(pi,S.roll);
   if(!moves.length){S.msg='No move possible.';render();await sleep(300);S.msg='';nextTurn(false);return;}
   S.moves=moves;S.phase='move';render();
-  if(cur().type==='cpu'){await sleep(250);const m=botPick(pi,moves);doMove(pi,m.ti,m.sim);return;}
-  const distinct=new Set(moves.map(m=>cur().tokens[m.ti]));
-  if(distinct.size===1){await sleep(180);if(S.phase==='move'&&S.turn===pi)doMove(pi,moves[0].ti,moves[0].sim);}
+  if(cur().type==='cpu'){await sleep(250);const m=botPick(pi,moves);doMove(m.pi,m.ti,m.sim);return;}
+  const distinct=new Set(moves.map(m=>m.pi+':'+S.players[m.pi].tokens[m.ti]));
+  if(distinct.size===1){await sleep(180);if(S.phase==='move'&&S.turn===pi)doMove(moves[0].pi,moves[0].ti,moves[0].sim);}
 }
 async function doMove(pi,ti,sim){
   if(S.phase!=='move')return;
   S.phase='anim';S.moves=[];S.msg='';S.fresh=[];
-  const p=S.players[pi],notes=[];let bonus=false;
+  const p=S.players[pi],r=cur(),ri=S.turn,notes=[];let bonus=false;
+  if(pi!==ri)notes.push(`moved ${p.name}'s token`);
   for(const s of sim.path){
     p.tokens[ti]=s;render();await sleep(STEP);
   }
@@ -495,10 +509,10 @@ async function doMove(pi,ti,sim){
   const end=p.tokens[ti];
   if(end>=0&&end<=50){const idx=cellOf(p,end),it=S.items[idx];
     if(it){delete S.items[idx];S.justTaken=idx;
-      if(it==='dice'){p.dice++;notes.push('collected a dice');}
-      else if(it==='fence'){p.fence++;notes.push('collected a fence');}
+      if(it==='dice'){r.dice++;notes.push('collected a dice');}       // items go to the player who moved
+      else if(it==='fence'){r.fence++;notes.push('collected a fence');}
       else{bonus=true;notes.push('got +1, extra roll');(S.hist=S.hist||[]).push({p:1});}
-      S.fx={id:Math.random().toString(36).slice(2),kind:it,idx,pi};
+      S.fx={id:Math.random().toString(36).slice(2),kind:it,idx,pi:ri};
       refreshItems(it);render();await sleep(380);}}
   const g=p.tokens[ti];
   if(g<=50){const idx=cellOf(p,g);
@@ -508,9 +522,12 @@ async function doMove(pi,ti,sim){
   if(S.roll===6)bonus=true;            // rolled or picked with a dice card, a 6 always gives another turn
   if(!p.done&&p.tokens.every(t=>t===56)){p.done=true;S.winners.push(pi);removeFencesOf(pi);notes.push('finished!');}
   const left=S.players.filter(q=>!q.done);
-  if(notes.length)S.msg=`${p.name} ${[...new Set(notes)].join(', ')}.`;
+  if(notes.length)S.msg=`${r.name} ${[...new Set(notes)].join(', ')}.`.replace(`${r.name} finished!`,`${p.name} finished!`);
   render();
-  if(left.length<=1){if(left.length)S.winners.push(S.players.indexOf(left[0]));S.phase='over';render();await sleep(500);showWin();return;}
+  if(S.teams){const t=[0,1].find(t=>S.players.every((q,qi)=>teamOf(qi)!==t||q.done));
+    if(t!==undefined){S.winTeam=t;S.players.forEach((q,qi)=>{if(!S.winners.includes(qi))S.winners.push(qi);});
+      S.phase='over';render();await sleep(500);showWin();return;}}
+  else if(left.length<=1){if(left.length)S.winners.push(S.players.indexOf(left[0]));S.phase='over';render();await sleep(500);showWin();return;}
   await sleep(notes.length?300:60);
   nextTurn(bonus);
 }
@@ -519,21 +536,27 @@ async function doMove(pi,ti,sim){
 function canFence(idx){return !SAFE.has(idx)&&!S.items[idx]&&S.fences[idx]===undefined&&!occupied(idx);}
 function placeFence(idx){
   if(S.phase!=='fence'||!canFence(idx))return;
-  S.fences[idx]=S.turn;cur().fence--;S.fenceUsed=true;S.phase='roll';
+  const src=S.players[S.itemFrom??S.turn];if(!src||src.fence<1)return;
+  S.fences[idx]=S.turn;src.fence--;S.fenceUsed=true;S.phase='roll';
   S.msg=`${cur().name} placed a fence until their next turn.`;render();
 }
 
 /* ---------- computer player ---------- */
+function enemyHits(ri,owner,idx){       // tokens the move would capture: [opponents, teammates]
+  if(SAFE.has(idx))return [0,0];let e=0,f=0;
+  S.players.forEach((q,qi)=>{if(qi===owner)return;q.tokens.forEach(g=>{if(g>=0&&g<=50&&cellOf(q,g)===idx){if(qi===ri||sameTeam(qi,ri))f++;else e++;}});});
+  return [e,f];
+}
 function botScore(pi,m){
-  const p=S.players[pi],g=p.tokens[m.ti],f=finalOf(pi,m);let sc=f-g;
+  const o=m.pi??pi,p=S.players[o],g=p.tokens[m.ti],f=finalOf(o,m);let sc=f-g;
   if(f===56)sc+=100;
   if(g===-1)sc+=55;
   if(g<=50&&f>50)sc+=35;
   if(f<=50){const idx=cellOf(p,f);
-    sc+=capturesAt(pi,idx)*90;
+    const [e,fr]=enemyHits(pi,o,idx);sc+=e*90-fr*120;
     if(S.items[idx])sc+=S.items[idx]==='plus'?30:22;
     if(SAFE.has(idx))sc+=18;
-    else{S.players.forEach((q,qi)=>{if(qi===pi)return;q.tokens.forEach(t=>{
+    else{S.players.forEach((q,qi)=>{if(qi===o||sameTeam(qi,pi))return;q.tokens.forEach(t=>{
       if(t>=0&&t<=50){const d=(idx-cellOf(q,t)+52)%52;if(d>=1&&d<=6)sc-=28;}});});}}
   if(m.sim.blocked)sc-=6;
   return sc+Math.random()*3;
@@ -543,17 +566,19 @@ async function botTurn(){
   const pi=S.turn;await sleep(300);
   if(S.turn!==pi||S.phase!=='roll')return;
   const p=cur();
-  if(p.fence>0&&!S.fenceUsed&&Math.random()<.7){
-    let best=null;
-    S.players.forEach((q,qi)=>{if(qi===pi)return;q.tokens.forEach(t=>{
+  const mi=mateOf(pi),fSrc=p.fence>0?pi:(mi>=0&&S.players[mi].fence>0?mi:-1);
+  if(fSrc>=0&&!S.fenceUsed&&Math.random()<.7){
+    let best=null;S.itemFrom=fSrc;
+    S.players.forEach((q,qi)=>{if(qi===pi||sameTeam(qi,pi))return;q.tokens.forEach(t=>{
       if(t>=0&&t<=46&&(!best||t>best.t))best={q,t};});});
     if(best){for(let k=2;k<=5;k++){const idx=cellOf(best.q,best.t+k);
       if(canFence(idx)){S.phase='fence';placeFence(idx);await sleep(500);break;}}}
   }
-  if(p.dice>0){
-    let pick=null;
-    for(let v=1;v<=6&&!pick;v++)if(!(v===6&&S.sixes>=2))for(const m of validMoves(pi,v)){const f=finalOf(pi,m);
-      if((f<=50&&capturesAt(pi,cellOf(p,f)))||(f===56&&p.tokens[m.ti]<56)){pick=v;break;}}
+  const dSrc=p.dice>0?pi:(mi>=0&&S.players[mi].dice>0?mi:-1);
+  if(dSrc>=0){
+    let pick=null;S.itemFrom=dSrc;
+    for(let v=1;v<=6&&!pick;v++)if(!(v===6&&S.sixes>=2))for(const m of turnMoves(pi,v)){const o=S.players[m.pi],f=finalOf(m.pi,m);
+      if((f<=50&&enemyHits(pi,m.pi,cellOf(o,f))[0])||(f===56&&o.tokens[m.ti]<56)){pick=v;break;}}
     if(!pick&&S.sixes<2&&p.tokens.every(t=>t===-1||t===56)&&p.tokens.some(t=>t===-1))pick=6;
     if(pick){S.phase='choose';chooseValue(pick);return;}
   }
@@ -649,7 +674,7 @@ function buildBoard(){
     b.style.left=x/15*100+'%';b.style.top=y/15*100+'%';tokLayer.appendChild(b);});
   S.players.forEach((p,pi)=>p.tokens.forEach((_,ti)=>{const b=document.createElement('button');b.className='tk';
     b.innerHTML=PAWN(p.color);b.setAttribute('aria-label',`${p.name} token ${ti+1}`);
-    b.onclick=()=>{const m=S.moves.find(m=>m.ti===ti);if(S.phase==='move'&&S.turn===pi&&m&&canControl(pi))doMove(pi,ti,m.sim);};
+    b.onclick=()=>{const m=S.moves.find(m=>m.pi===pi&&m.ti===ti);if(S.phase==='move'&&m&&mine(S.turn))doMove(pi,ti,m.sim);};
     tokEls.push({el:b,pi,ti});tokLayer.appendChild(b);}));
   const ar=document.createElement('div');ar.id='arrow';ar.innerHTML=ARROW;tokLayer.appendChild(ar);
 }
@@ -658,9 +683,12 @@ function buildBoard(){
 const canControl=pi=>{const q=S.players[pi];return q.type==='human'&&(!ONLINE||q.uid===ONLINE.myId);};
 const mine=pi=>S&&S.turn===pi&&canControl(pi);
 function tapDie(pi){if(mine(pi)&&S.phase==='roll')doRoll();}
-function tapPick(pi){if(!mine(pi))return;if(S.phase==='choose'){S.phase='roll';render();}else if(S.phase==='roll'&&cur().dice){S.phase='choose';render();}}
-function tapFence(pi){if(!mine(pi))return;if(S.phase==='fence'){S.phase='roll';render();}
-  else if(S.phase==='roll'&&cur().fence&&!S.fenceUsed){S.phase='fence';render();}}
+// on your turn you can use your own bubbles, or your teammate's in a team game
+const itemsUsable=pi=>S&&mine(S.turn)&&(pi===S.turn||pi===mateOf(S.turn));
+function tapPick(pi){if(!itemsUsable(pi))return;if(S.phase==='choose'){S.phase='roll';render();}
+  else if(S.phase==='roll'&&S.players[pi].dice){S.itemFrom=pi;S.phase='choose';render();}}
+function tapFence(pi){if(!itemsUsable(pi))return;if(S.phase==='fence'){S.phase='roll';render();}
+  else if(S.phase==='roll'&&S.players[pi].fence&&!S.fenceUsed){S.itemFrom=pi;S.phase='fence';render();}}
 let pendingFence=null;
 function selectFence(idx){if(!S||S.phase!=='fence'||!mine(S.turn)||!canFence(idx))return;pendingFence=idx;draw();}
 function confirmFence(ok){const idx=pendingFence;pendingFence=null;if(ok&&idx!==null)placeFence(idx);else draw();}
@@ -671,6 +699,8 @@ function cornerHTML(c){
   const pi=S.players.findIndex(p=>p.color===c);
   if(pi<0)return `<div class="corner ${cls} empty"></div>`;
   const p=S.players[pi],on=pi===S.turn&&S.phase!=='over',ctl=canControl(pi),canAct=on&&ctl&&S.phase==='roll',me=meIdx();
+  const itemAct=S.phase==='roll'&&itemsUsable(pi),src=(S.itemFrom??S.turn)===pi,itemOn=S.phase!=='over'&&itemsUsable(pi);
+  const showItems=!ONLINE||ctl||(me>=0&&sameTeam(me,pi));
   let face,dcls='bigdie';
   if(!on)dcls+=' hide';
   if(on&&S.rolling)dcls+=' spin';
@@ -680,13 +710,13 @@ function cornerHTML(c){
   const bub=(kind,n,icon,fn,live,usable)=>`<button class="bub ${n?'':'zero'} ${live?'live':''}" data-bub="${fn==='tapPick'?'dice':'fence'}-${pi}" onclick="${fn}(${pi})" ${usable?'':'disabled'}
      aria-label="${kind}, ${n} left">${icon}${n?`<b>${n}</b>`:''}</button>`;
   return `<div class="corner ${cls} ${p.done?'out':on?'on':''}">
-    <div class="prow"><div class="ava ${emotePick&&emotePick.from!==pi?'target':''} ${avaFx[pi]&&avaFx[pi].until>Date.now()?avaFx[pi].cls:''}" data-ava="${pi}" onclick="tapAva(${pi})"><i>${PERSON}</i>${p.type==='cpu'?'<span class="bot">🤖</span>':''}</div>
+    <div class="prow"><div class="ava ${emotePick&&emotePick.from!==pi?'target':''} ${avaFx[pi]&&avaFx[pi].until>Date.now()?avaFx[pi].cls:''}" data-ava="${pi}" onclick="tapAva(${pi})"><i>${PERSON}</i>${p.type==='cpu'?'<span class="bot">🤖</span>':''}${S.teams?`<span class="tmb t${teamOf(pi)}">${teamOf(pi)?'B':'A'}</span>`:''}</div>
       <button class="${dcls}" onclick="tapDie(${pi})" aria-label="Roll the dice">${face}</button>
       ${me>=0&&pi!==me&&S.phase!=='over'?`<button class="thr ${trayFor===pi?'live':''}" onclick="toggleTray(${pi})" aria-label="Throw something at ${esc(p.name)}">🥥</button>`:''}</div>
     ${trayFor===pi?`<div class="tray">${THROWS.map(t=>`<button onclick="pickThrow(${pi},'${t.k}')" aria-label="${t.name}">${t.e}</button>`).join('')}</div>`:''}
     ${reactOpen&&pi===me?`<div class="tray react">${REACTS.map((r,i)=>`<button class="${r.length>2?'txt':''}" onclick="pickReact(${i})">${esc(r)}</button>`).join('')}</div>`:''}
-    <div class="brow ${ONLINE&&!ctl?'hidden':''}">${bub('Pick a number',p.dice,DIE_SVG,'tapPick',on&&S.phase==='choose',canAct&&p.dice||on&&ctl&&S.phase==='choose')}
-      ${bub('Place a fence',p.fence,FENCE_SVG,'tapFence',on&&S.phase==='fence',canAct&&p.fence&&!S.fenceUsed||on&&ctl&&S.phase==='fence')}
+    <div class="brow ${showItems?'':'hidden'}">${bub('Pick a number',p.dice,DIE_SVG,'tapPick',itemOn&&src&&S.phase==='choose',itemAct&&p.dice||itemOn&&src&&S.phase==='choose')}
+      ${bub('Place a fence',p.fence,FENCE_SVG,'tapFence',itemOn&&src&&S.phase==='fence',itemAct&&p.fence&&!S.fenceUsed||itemOn&&src&&S.phase==='fence')}
       ${pi===me&&S.phase!=='over'?`<button class="bub emo rct ${reactOpen?'live':''}" onclick="toggleReact()" aria-label="React"><span>😂</span></button>`:''}
       ${pi===me&&ONLINE?`<button class="bub emo chatb" onclick="openChat()" aria-label="Chat"><span>💬</span>${unread?`<b>${unread>9?'9+':unread}</b>`:''}</button>`:''}</div>
   </div>`;
@@ -726,12 +756,12 @@ function render(){
   // tokens (stacked ones shrink and fan out)
   const groups={};
   tokEls.forEach(t=>{const xy=rotXY(...tokenXY(S.players[t.pi],t.ti));const k=xy.join(',');(groups[k]=groups[k]||[]).push({t,xy});});
-  const movable=new Set(S.phase==='move'&&human?S.moves.map(m=>m.ti):[]);
+  const movable=new Set(S.phase==='move'&&human?S.moves.map(m=>m.pi+'-'+m.ti):[]);
   Object.values(groups).forEach(g=>g.forEach(({t,xy},i)=>{
     let[x,y]=xy;if(g.length>1){const a=i/g.length*Math.PI*2+.6;x+=Math.cos(a)*.2;y+=Math.sin(a)*.14;}
     t.el.style.left=x/15*100+'%';t.el.style.top=y/15*100+'%';
     t.el.classList.toggle('small',g.length>1);
-    t.el.classList.toggle('can',t.pi===S.turn&&movable.has(t.ti));
+    t.el.classList.toggle('can',movable.has(t.pi+'-'+t.ti));
     t.el.style.zIndex=10+Math.round(y*3)+(t.pi===S.turn?1:0);}));
   // turn arrow over the current player's nest
   const ar=$('arrow');
@@ -742,7 +772,7 @@ function render(){
   // number picker
   const old=$('picker');if(old)old.remove();
   if(S.phase==='choose'&&human){const d=document.createElement('div');d.id='picker';
-    let nums='';for(let v=1;v<=6;v++)nums+=`<button class="bigdie" onclick="chooseValue(${v})" ${validMoves(S.turn,v).length&&!(v===6&&S.sixes>=2)?'':'disabled'} aria-label="${v}">${pips(v)}</button>`;
+    let nums='';for(let v=1;v<=6;v++)nums+=`<button class="bigdie" onclick="chooseValue(${v})" ${turnMoves(S.turn,v).length&&!(v===6&&S.sixes>=2)?'':'disabled'} aria-label="${v}">${pips(v)}</button>`;
     d.innerHTML=`<p>Pick your number</p>${S.sixes>=2?'<p class="no6">Two 6s in a row already: a 3rd 6 isn\'t allowed</p>':''}<div class="nums">${nums}</div><button class="x" onclick="cancelMode()">Cancel</button>`;
     $('wrap').appendChild(d);}
   // message
@@ -991,8 +1021,10 @@ function showSetup(){
     <h2>Who's playing</h2>${cols.map(c=>`<div class="seat"><i style="background:${COLORS[c].css}"></i>
       <input data-c="${c}" placeholder="${COLORS[c].name}" value="${esc(cfg.seats[c].name)}" maxlength="12">
       <button data-t="${c}">${cfg.seats[c].type==='human'?'👤 Human':'🤖 Computer'}</button></div>`).join('')}
+    ${cfg.n===4?`<h2>Teams</h2><label class="tog"><input type="checkbox" id="tms" ${cfg.teams?'checked':''}> Team game (2 vs 2): Red & Yellow vs Green & Blue</label>`:''}
     <h2>Items</h2><label class="tog"><input type="checkbox" id="itm" ${cfg.items?'checked':''}> Dice, fences and +1 on the board</label>
     <button class="start" id="go">Start game</button></div>`;
+    const tms=ov.querySelector('#tms');if(tms)tms.onchange=e=>cfg.teams=e.target.checked;
     ov.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{cfg.n=+b.dataset.n;draw();});
     ov.querySelectorAll('[data-c]').forEach(i=>i.oninput=()=>cfg.seats[i.dataset.c].name=i.value);
     ov.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const s=cfg.seats[b.dataset.t];s.type=s.type==='human'?'cpu':'human';draw();});
@@ -1004,7 +1036,8 @@ function showSetup(){
 }
 function showWin(){
   const ov=document.createElement('div');ov.className='ov';
-  ov.innerHTML=`<div class="card"><h1>${esc(S.players[S.winners[0]].name)} wins!</h1>
+  ov.innerHTML=`<div class="card"><h1>${S.teams&&S.winTeam!==undefined?`Team ${TEAM_NAME(S.winTeam)} wins!`:esc(S.players[S.winners[0]].name)+' wins!'}</h1>
+   ${S.teams&&S.winTeam!==undefined?`<p>${S.players.filter((q,qi)=>teamOf(qi)===S.winTeam).map(q=>esc(q.name)).join(' & ')} brought all 8 tokens home.</p>`:''}
    ${S.winners.map((pi,k)=>`<div class="rank"><b>${k+1}.</b><i style="background:${COLORS[S.players[pi].color].css}"></i>${esc(S.players[pi].name)}</div>`).join('')}
    ${ONLINE&&!ONLINE.isHost?'<p>Waiting for the host to start a rematch.</p><button class="start" id="lv">Leave room</button>':
      `<button class="start" id="again">${ONLINE?'Rematch':'Play again'}</button>`}</div>`;
@@ -1124,6 +1157,7 @@ function showOnline(){
       <h2>Seats</h2><p style="margin-bottom:8px">Tap a seat to switch between you, a friend and the computer.</p>
       ${cols.map(c=>`<div class="seat"><i style="background:${COLORS[c].css}"></i><span style="flex:1">${COLORS[c].name}</span>
         <button data-s="${c}">${label[host.seats[c]]}</button></div>`).join('')}
+      ${host.n===4?`<h2>Teams</h2><label class="tog"><input type="checkbox" id="tms" ${host.teams?'checked':''}> Team game (2 vs 2): Red & Yellow vs Green & Blue</label>`:''}
       <h2>Items</h2><label class="tog"><input type="checkbox" id="itm" ${host.items?'checked':''}> Dice, fences and +1 on the board</label>
       <button class="start" id="create">Create room</button>
       <button class="x" id="bk" style="margin-top:10px;color:var(--cardMuted);font-weight:700">Back</button>`);
@@ -1135,6 +1169,7 @@ function showOnline(){
       if(!seatColors(host.n).some(k=>host.seats[k]==='host'))host.seats[c]='host';
       hostSetup();});
     ov.querySelector('#itm').onchange=e=>host.items=e.target.checked;
+    const tms=ov.querySelector('#tms');if(tms)tms.onchange=e=>host.teams=e.target.checked;
     ov.querySelector('#bk').onclick=home;
     ov.querySelector('#create').onclick=createRoom;
   }
@@ -1146,8 +1181,8 @@ function showOnline(){
     const seats={};
     seatColors(host.n).forEach(c=>{const t=host.seats[c];
       seats[c]={type:t,name:t==='host'?myName:t==='cpu'?COLORS[c].name:'',uid:t==='host'?myId:''};});
-    await ref.set({meta:{n:host.n,items:host.items,host:myId,created:Date.now()},seats});
-    ONLINE={code,ref,myId,isHost:true};
+    await ref.set({meta:{n:host.n,items:host.items,teams:host.n===4&&!!host.teams,host:myId,created:Date.now()},seats});
+    ONLINE={code,ref,myId,isHost:true,teams:host.n===4&&!!host.teams};
     ref.child('state').on('value',onRemoteState);listenThrows(ref);listenChat(ref);listenViewers(ref);
     ref.child('seats').on('value',snap=>lobby(snap.val()||{}));
   }
@@ -1165,7 +1200,7 @@ function showOnline(){
       for(const c of Object.keys(seats)){if(seats[c].type==='friend'&&!seats[c].uid){seats[c].uid=myId;seats[c].name=myName;mySeat=c;return seats;}}
       return;});
     if(!res.committed||mySeat===null){jerr.textContent='This room is full or the game has already started.';return;}
-    ONLINE={code,ref,myId,isHost:false};
+    ONLINE={code,ref,myId,isHost:false,teams:!!meta.teams};
     ref.child('state').on('value',onRemoteState);listenThrows(ref);listenChat(ref);listenViewers(ref);
     ref.child('seats').on('value',snap=>lobby(snap.val()||{}));
   }
@@ -1179,7 +1214,7 @@ function showOnline(){
     const me=ref.child('viewers/'+myId);
     await me.set({name:myName,t:Date.now()});
     try{me.onDisconnect().remove();}catch(e){}
-    ONLINE={code,ref,myId,isHost:false,viewer:true};
+    ONLINE={code,ref,myId,isHost:false,viewer:true,teams:!!meta.teams};
     ref.child('state').on('value',onRemoteState);listenThrows(ref);listenChat(ref);listenViewers(ref);
     ref.child('seats').on('value',snap=>lobby(snap.val()||{}));
   }
@@ -1194,7 +1229,7 @@ function showOnline(){
       ${ONLINE.isHost?`<button class="start" id="sh" style="background:var(--blue);box-shadow:0 4px 0 var(--blueD)">Share code</button>`:''}
       <h2>Players</h2>
       ${cols.map(c=>{const s=seats[c];const who=s.type==='cpu'?'🤖 Computer':s.uid?esc(s.name)+(s.uid===myId?' (you)':''):'Waiting to join…';
-        return `<div class="seat"><i style="background:${COLORS[c].css}"></i><span style="flex:1">${who}</span></div>`;}).join('')}
+        return `<div class="seat"><i style="background:${COLORS[c].css}"></i><span style="flex:1">${who}</span>${cols.length===4&&ONLINE.teams?`<span class="tmb t${c%2}" style="position:static">${c%2?'B':'A'}</span>`:''}</div>`;}).join('')}
       ${ONLINE.isHost?`<button class="start" id="st" ${ready?'':'disabled style="opacity:.5"'}>Start game</button>`:''}
       <button class="x" id="bk" style="margin-top:10px;color:var(--cardMuted);font-weight:700">Leave room</button>`);
     ov.querySelector('#bk').onclick=back;
@@ -1203,7 +1238,7 @@ function showOnline(){
     const st=ov.querySelector('#st');
     if(st&&ready)st.onclick=async()=>{
       const meta=(await ONLINE.ref.child('meta').get()).val();
-      cfg.n=meta.n;cfg.items=meta.items;
+      cfg.n=meta.n;cfg.items=meta.items;cfg.teams=!!meta.teams;
       cfg.seats=[0,1,2,3].map(c=>seats[c]?{name:seats[c].name||COLORS[c].name,type:seats[c].type==='cpu'?'cpu':'human',uid:seats[c].uid||null}:{name:'',type:'human',uid:null});
       ov.remove();newGame();};
   }
