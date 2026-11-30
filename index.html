@@ -533,12 +533,13 @@ async function doMove(pi,ti,sim){
 }
 
 /* fence */
-function canFence(idx){return !SAFE.has(idx)&&!S.items[idx]&&S.fences[idx]===undefined&&!occupied(idx);}
+const START_SQ=idx=>idx%13===0;          // 0,13,26,39: the start square of each colour
+function canFence(idx){return !START_SQ(idx)&&!S.items[idx]&&S.fences[idx]===undefined&&!occupied(idx);}
 function placeFence(idx){
   if(S.phase!=='fence'||!canFence(idx))return;
   const src=S.players[S.itemFrom??S.turn];if(!src||src.fence<1)return;
   S.fences[idx]=S.turn;src.fence--;S.fenceUsed=true;S.phase='roll';
-  S.msg=`${cur().name} placed a fence until their next turn.`;render();
+  S.msg=`${cur().name} placed a fence until their next turn.${src.fence?' Tap the fence again to place another.':''}`;render();
 }
 
 /* ---------- computer player ---------- */
@@ -688,7 +689,7 @@ const itemsUsable=pi=>S&&mine(S.turn)&&(pi===S.turn||pi===mateOf(S.turn));
 function tapPick(pi){if(!itemsUsable(pi))return;if(S.phase==='choose'){S.phase='roll';render();}
   else if(S.phase==='roll'&&S.players[pi].dice){S.itemFrom=pi;S.phase='choose';render();}}
 function tapFence(pi){if(!itemsUsable(pi))return;if(S.phase==='fence'){S.phase='roll';render();}
-  else if(S.phase==='roll'&&S.players[pi].fence&&!S.fenceUsed){S.itemFrom=pi;S.phase='fence';render();}}
+  else if(S.phase==='roll'&&S.players[pi].fence){S.itemFrom=pi;S.phase='fence';render();}}
 let pendingFence=null;
 function selectFence(idx){if(!S||S.phase!=='fence'||!mine(S.turn)||!canFence(idx))return;pendingFence=idx;draw();}
 function confirmFence(ok){const idx=pendingFence;pendingFence=null;if(ok&&idx!==null)placeFence(idx);else draw();}
@@ -716,7 +717,7 @@ function cornerHTML(c){
     ${trayFor===pi?`<div class="tray">${THROWS.map(t=>`<button onclick="pickThrow(${pi},'${t.k}')" aria-label="${t.name}">${t.e}</button>`).join('')}</div>`:''}
     ${reactOpen&&pi===me?`<div class="tray react">${REACTS.map((r,i)=>`<button class="${r.length>2?'txt':''}" onclick="pickReact(${i})">${esc(r)}</button>`).join('')}</div>`:''}
     <div class="brow ${showItems?'':'hidden'}">${bub('Pick a number',p.dice,DIE_SVG,'tapPick',itemOn&&src&&S.phase==='choose',itemAct&&p.dice||itemOn&&src&&S.phase==='choose')}
-      ${bub('Place a fence',p.fence,FENCE_SVG,'tapFence',itemOn&&src&&S.phase==='fence',itemAct&&p.fence&&!S.fenceUsed||itemOn&&src&&S.phase==='fence')}
+      ${bub('Place a fence',p.fence,FENCE_SVG,'tapFence',itemOn&&src&&S.phase==='fence',itemAct&&p.fence||itemOn&&src&&S.phase==='fence')}
       ${pi===me&&S.phase!=='over'?`<button class="bub emo rct ${reactOpen?'live':''}" onclick="toggleReact()" aria-label="React"><span>😂</span></button>`:''}
       ${pi===me&&ONLINE?`<button class="bub emo chatb" onclick="openChat()" aria-label="Chat"><span>💬</span>${unread?`<b>${unread>9?'9+':unread}</b>`:''}</button>`:''}</div>
   </div>`;
