@@ -470,13 +470,14 @@ function nextTurn(bonus){
 
 async function doRoll(){
   if(S.phase!=='roll')return;
+  const S0=S;
   S.phase='anim';S.rolling=true;rollStartedAt=Date.now();
-  for(let k=0;k<5;k++){S.roll=1+Math.floor(Math.random()*6);render();await sleep(45);}
+  for(let k=0;k<5;k++){S.roll=1+Math.floor(Math.random()*6);render();await sleep(45);if(S!==S0)return;}
   S.rolling=false;const v=rollDie(cur().dry||0,S.sixes>0);
   (S.hist=S.hist||[]).push({v});
   S.roll=v;S.chosen=false;cur().last=v;cur().dry=v===6?0:(cur().dry||0)+1;
   if(v===6){S.sixes++;
-    if(S.sixes===3){S.hist.push({x:1});S.msg='Three sixes in a row, turn lost.';render();await sleep(1100);S.msg='';nextTurn(false);return;}
+    if(S.sixes===3){S.hist.push({x:1});S.msg='Three sixes in a row, turn lost.';render();await sleep(1100);if(S!==S0)return;S.msg='';nextTurn(false);return;}
   }else S.sixes=0;
   afterValue();
 }
@@ -489,20 +490,21 @@ function chooseValue(v){
   src.dice--;S.roll=v;S.chosen=true;cur().last=v;S.phase='anim';afterValue();
 }
 async function afterValue(){
-  const pi=S.turn,moves=turnMoves(pi,S.roll);
-  if(!moves.length){S.msg='No move possible.';render();await sleep(300);S.msg='';nextTurn(false);return;}
+  const S0=S,pi=S.turn,moves=turnMoves(pi,S.roll);
+  if(!moves.length){S.msg='No move possible.';render();await sleep(300);if(S!==S0)return;S.msg='';nextTurn(false);return;}
   S.moves=moves;S.phase='move';render();
-  if(cur().type==='cpu'){await sleep(250);const m=botPick(pi,moves);doMove(m.pi,m.ti,m.sim);return;}
+  if(cur().type==='cpu'){await sleep(250);if(S!==S0||S.phase!=='move')return;const m=botPick(pi,moves);doMove(m.pi,m.ti,m.sim);return;}
   const distinct=new Set(moves.map(m=>m.pi+':'+S.players[m.pi].tokens[m.ti]));
-  if(distinct.size===1){await sleep(180);if(S.phase==='move'&&S.turn===pi)doMove(moves[0].pi,moves[0].ti,moves[0].sim);}
+  if(distinct.size===1){await sleep(180);if(S===S0&&S.phase==='move'&&S.turn===pi)doMove(moves[0].pi,moves[0].ti,moves[0].sim);}
 }
 async function doMove(pi,ti,sim){
   if(S.phase!=='move')return;
+  const S0=S;
   S.phase='anim';S.moves=[];S.msg='';S.fresh=[];
   const p=S.players[pi],r=cur(),ri=S.turn,notes=[];let bonus=false;
   if(pi!==ri)notes.push(`moved ${p.name}'s token`);
   for(const s of sim.path){
-    p.tokens[ti]=s;render();await sleep(STEP);
+    p.tokens[ti]=s;render();await sleep(STEP);if(S!==S0)return;
   }
   if(sim.blocked)notes.push('stopped at a fence');
   // items are only collected when the move ENDS exactly on them
@@ -513,7 +515,7 @@ async function doMove(pi,ti,sim){
       else if(it==='fence'){r.fence++;notes.push('collected a fence');}
       else{bonus=true;notes.push('got +1, extra roll');(S.hist=S.hist||[]).push({p:1});}
       S.fx={id:Math.random().toString(36).slice(2),kind:it,idx,pi:ri};
-      refreshItems(it);render();await sleep(380);}}
+      refreshItems(it);render();await sleep(380);if(S!==S0)return;}}
   const g=p.tokens[ti];
   if(g<=50){const idx=cellOf(p,g);
     if(!SAFE.has(idx)){S.players.forEach((q,qi)=>{if(qi===pi)return;
@@ -528,7 +530,7 @@ async function doMove(pi,ti,sim){
     if(t!==undefined){S.winTeam=t;S.players.forEach((q,qi)=>{if(!S.winners.includes(qi))S.winners.push(qi);});
       S.phase='over';render();await sleep(500);showWin();return;}}
   else if(left.length<=1){if(left.length)S.winners.push(S.players.indexOf(left[0]));S.phase='over';render();await sleep(500);showWin();return;}
-  await sleep(notes.length?300:60);
+  await sleep(notes.length?300:60);if(S!==S0)return;
   nextTurn(bonus);
 }
 
@@ -587,6 +589,12 @@ async function botTurn(){
 }
 
 /* ---------- rendering ---------- */
+// While a roll, move or computer turn is in progress, busy > 0. A phone that was paused (screen locked,
+// another app opened) resumes these normally; the stuck-dice safety check must not jump in.
+let busy=0;
+const guarded=f=>async function(...a){busy++;try{return await f.apply(this,a);}finally{busy--;}};
+doRoll=guarded(doRoll);afterValue=guarded(afterValue);doMove=guarded(doMove);botTurn=guarded(botTurn);
+
 const board=$('board'),tokLayer=$('tokens'),trackCells=[],tokEls=[];
 const CORNER={0:'tl',1:'tr',2:'br',3:'bl'};
 const STAR='<svg class="star" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5L2.5 9.3l6.6-.8z"/></svg>';
@@ -804,7 +812,7 @@ function render(){
 let rollSent=false,rollStartedAt=0;
 // safety net: if this player's turn is frozen mid-animation for 5 s (nothing has redrawn), give the dice back
 let lastRenderAt=Date.now();
-setInterval(()=>{if(S&&S.phase==='anim'&&mine(S.turn)&&Date.now()-lastRenderAt>5000&&Date.now()-rollStartedAt>5000){
+setInterval(()=>{if(S&&busy===0&&S.phase==='anim'&&mine(S.turn)&&Date.now()-lastRenderAt>5000&&Date.now()-rollStartedAt>5000){
   S.rolling=false;S.phase='roll';S.roll=null;S.msg='';render();}},1000);
 
 /* flying pickup: dice/fence fly into the player's bubble, +1 flies to the player's nest */
